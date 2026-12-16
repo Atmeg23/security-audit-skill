@@ -66,7 +66,6 @@ gid=${user#*:}
 
 if [ -n "$provider" ]; then
   [ "$(uname -s)" = Linux ] || die "online mode requires a Linux host and local container engine"
-  [ "$uid" = "$(id -u)" ] || die "online mode requires the host UID to access the private relay"
   command -v node >/dev/null || die "online mode requires Node.js on the host"
   scripts=$(resolve "$(dirname -- "$0")") || die "cannot locate model relay"
   relay_dir=$(mktemp -d /tmp/security-audit-egress.XXXXXXXX) || die "cannot create model relay directory"

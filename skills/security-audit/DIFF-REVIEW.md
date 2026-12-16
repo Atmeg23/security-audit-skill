@@ -138,7 +138,7 @@ Start a new repository with `--fail-on never` for a week, read the comments, wri
 
 ### Diff budget
 
-Local `WORKTREE` review requires Linux with `/proc/self/fd`. The builder captures a private snapshot before Git compares the change. It refuses paths it cannot safely open, special files, and snapshots above 20,000 paths, 16 MiB per file, or 512 MiB total. To review a larger tree, a submodule, or an uncommitted change on another platform, create a commit in the relevant repository and review that commit. A threat-model symlink can only resolve to a captured file inside the snapshot.
+Local `WORKTREE` review requires Linux with `/proc/self/fd` and Python 3.8 or later. The builder captures a private snapshot before Git compares the change. It refuses paths it cannot safely open, files that change while being captured, special files, and snapshots above 20,000 paths, 16 MiB per file, or 512 MiB total. To review a larger tree, a submodule, or an uncommitted change on another platform, create a commit in the relevant repository and review that commit. A threat-model symlink can only resolve to a captured file inside the snapshot.
 
 The packet holds the diffs of the reviewed files in at most `--max-diff-bytes` (default 160000). When all of them fit, the packet holds all of them. When they do not fit, the smallest diffs go in first, one file gets at most half of the budget, and a hunk that does not fit is left out while a later hunk that fits goes in. The file list of the packet names each changed range that the packet does not hold, so that the reviewer can read it with its tools. The meta file records these lines for each file (`missing_lines`, `missing`) and in total (`coverage`).
 

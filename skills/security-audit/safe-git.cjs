@@ -166,10 +166,14 @@ function prepare(repo) {
   if (prepared.has(key)) return prepared.get(key);
   // A directory that does not exist: the command fails, as without gitTarget.
   if (!fs.existsSync(key)) return FIXED_CONFIG;
-  const base = configEnv(process.env, FIXED_CONFIG);
+  // The image's read-only repository mount may be owned by a different UID.
+  const containerMount = process.platform === "linux" && process.env.SECURITY_AUDIT_CONTAINER === "1"
+    && (key === "/audit/repo" || key.startsWith("/audit/repo/"));
+  const fixed = containerMount ? [...FIXED_CONFIG, ["safe.directory", "/audit/repo"]] : FIXED_CONFIG;
+  const base = configEnv(process.env, fixed);
   let result = worktreeRefusal(key, base);
   if (!result) {
-    try { result = [...FIXED_CONFIG, ...driverOverrides(key, base)]; } catch (error) {
+    try { result = [...fixed, ...driverOverrides(key, base)]; } catch (error) {
       if (!(error instanceof GitRefused)) throw error;
       result = error;
     }

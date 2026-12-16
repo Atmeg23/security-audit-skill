@@ -42,7 +42,7 @@ Harness settings that are not secret (a model, a provider) go in through an envi
 
 ## Network
 
-The launcher always uses `--network none`. For online model requests, select `SECURITY_AUDIT_PROVIDER=openai` or `anthropic`. This starts a host relay on a private Unix socket and mounts only that socket into the container. The relay uses verified HTTPS to the selected provider's fixed API hostname and forwards only HTTP requests under `/v1/`. It does not follow redirects or support HTTP tunnels. The container relay sets `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` for its command.
+The launcher always uses `--network none`. For online model requests, select `SECURITY_AUDIT_PROVIDER=openai` or `anthropic`. This starts a host relay on a private Unix socket and mounts only that socket into the container. The relay uses verified HTTPS to the selected provider's fixed API hostname. It forwards POST requests to OpenAI Responses and Chat Completions, or Anthropic Messages and token counting, plus GET requests for model metadata. It does not follow redirects or support HTTP tunnels. The container relay sets `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` for its command.
 
 Online mode requires host Node.js, a local Linux container engine with Unix socket bind mounts, and an API key. Use a harness that honors the matching base URL or configure its provider to use that endpoint. Login flows, arbitrary outbound HTTP, and other providers are outside this relay's scope. Rebuild the image after changing the relay.
 

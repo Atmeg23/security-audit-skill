@@ -649,8 +649,9 @@ function build(opts) {
   const list = (args) => git(["ls-files", ...args, "--full-name", "-z", ":/"]).split("\0").filter(Boolean);
   const tracked = list(["--cached"]);
   const untracked = list(["--others", "--exclude-standard"]);
+  const missing = list(["--deleted"]);
   try {
-    return withWorktreeSnapshot(top, [...new Set([...tracked, ...untracked])], (snapshot, captured) =>
+    return withWorktreeSnapshot(top, [...new Set([...tracked, ...untracked])], missing, (snapshot, captured) =>
       buildPacket(opts, git, top, snapshot, untracked, captured));
   } catch (error) { throw new UsageError(error.message); }
 }

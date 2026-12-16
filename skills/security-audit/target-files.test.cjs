@@ -373,7 +373,7 @@ test("build-packet notes a changed link and never reads its target", (t) => {
   assert.ok(text.includes(`- src/link.js [added +1 -0] diff below; symbolic link to \`${path.join(d.outside, "canary.md")}\`, not followed`), text);
 });
 
-test("build-packet --head WORKTREE reads a threat model file that is a link only with --accept-symlinks", (t) => {
+test("WORKTREE accepts only an internal threat model link with explicit opt-in", { skip: process.platform !== "linux" }, (t) => {
   const d = diffRepo(t);
   if (!d) return;
   fs.writeFileSync(path.join(d.repo, "src", "app.js"), "export const a = 3;\n");
@@ -385,7 +385,13 @@ test("build-packet --head WORKTREE reads a threat model file that is a link only
   assert.match(text, /The threat model at `THREAT-MODEL\.md` is a symbolic link and was not read\./);
   const accepted = node("diff-review/build-packet.cjs", ["--repo", d.repo, "--base", "HEAD", "--head", "WORKTREE", "--out", d.packet, "--accept-symlinks"]);
   assert.equal(accepted.status, 0, accepted.stderr);
-  assert.ok(fs.readFileSync(d.packet, "utf8").includes(CANARY), "the user accepted the link");
+  assert.ok(!fs.readFileSync(d.packet, "utf8").includes(CANARY), "the link leaves the snapshot");
+  fs.unlinkSync(path.join(d.repo, "THREAT-MODEL.md"));
+  fs.writeFileSync(path.join(d.repo, "model.md"), "# Internal snapshot threat model\n");
+  fs.symlinkSync("model.md", path.join(d.repo, "THREAT-MODEL.md"));
+  const internal = node("diff-review/build-packet.cjs", ["--repo", d.repo, "--base", "HEAD", "--head", "WORKTREE", "--out", d.packet, "--accept-symlinks"]);
+  assert.equal(internal.status, 0, internal.stderr);
+  assert.ok(fs.readFileSync(d.packet, "utf8").includes("Internal snapshot threat model"));
 });
 
 test("trackedLinks lists git links only, and linkStop lists at most 50", (t) => {

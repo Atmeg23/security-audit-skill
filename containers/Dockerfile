@@ -6,10 +6,10 @@
 #   docker build -f containers/Dockerfile -t security-audit --build-arg HARNESS_NPM=opencode-ai .
 FROM node:22-slim
 
-# Extra Debian packages, for example python3 for the Python eval of an OMP driver (DELEGATION.md).
+# Extra Debian packages for the selected harness.
 ARG EXTRA_PACKAGES=""
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git $EXTRA_PACKAGES \
+ && apt-get install -y --no-install-recommends ca-certificates git python3 $EXTRA_PACKAGES \
  && rm -rf /var/lib/apt/lists/*
 
 # One harness from npm, for example opencode-ai, @anthropic-ai/claude-code, or @openai/codex. Pin a version.

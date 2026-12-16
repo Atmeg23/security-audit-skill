@@ -6,16 +6,20 @@ const net = require("node:net");
 const { spawn } = require("node:child_process");
 
 const providers = {
-  openai: { hostname: "api.openai.com", variable: "OPENAI_BASE_URL", suffix: "/v1" },
-  anthropic: { hostname: "api.anthropic.com", variable: "ANTHROPIC_BASE_URL", suffix: "" },
+  openai: { hostname: "api.openai.com", variable: "OPENAI_BASE_URL", suffix: "/v1",
+    inference: new Set(["/v1/responses", "/v1/chat/completions"]) },
+  anthropic: { hostname: "api.anthropic.com", variable: "ANTHROPIC_BASE_URL", suffix: "",
+    inference: new Set(["/v1/messages", "/v1/messages/count_tokens"]) },
 };
-const [mode, socketPath, providerName, ...command] = process.argv.slice(2);
-if (!["host", "container"].includes(mode) || !socketPath || !Object.hasOwn(providers, providerName)) {
-  throw new Error("expected host or container mode, socket path, and a supported model provider");
-}
-const provider = providers[providerName];
 
-function startHost() {
+function allowsRequest(provider, method, target) {
+  const [pathname] = target.split("?", 1);
+  if (method === "POST") return provider.inference.has(pathname);
+  return method === "GET" && /^\/v1\/models(?:\/[A-Za-z0-9._:-]+)?$/.test(pathname)
+    && !pathname.endsWith("/.") && !pathname.endsWith("/..");
+}
+
+function startHost(socketPath, provider) {
   const hopHeaders = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection",
     "te", "trailer", "transfer-encoding", "upgrade", "host"];
   const filterHeaders = (headers) => {
@@ -23,8 +27,7 @@ function startHost() {
     return Object.fromEntries(Object.entries(headers).filter(([name]) => !drop.has(name)));
   };
   const server = http.createServer((request, response) => {
-    if (!["GET", "POST", "DELETE", "HEAD"].includes(request.method) ||
-        !request.url.startsWith("/v1/") || request.url.includes("\\")) {
+    if (!allowsRequest(provider, request.method, request.url)) {
       response.writeHead(403).end();
       return;
     }
@@ -54,7 +57,7 @@ function startHost() {
   server.listen(socketPath);
 }
 
-function startContainer() {
+function startContainer(socketPath, provider, command) {
   if (!command.length) throw new Error("missing container command");
   const server = net.createServer((client) => {
     const upstream = net.createConnection(socketPath);
@@ -76,5 +79,14 @@ function startContainer() {
   });
 }
 
-if (mode === "host") startHost();
-else startContainer();
+if (require.main === module) {
+  const [mode, socketPath, providerName, ...command] = process.argv.slice(2);
+  if (!["host", "container"].includes(mode) || !socketPath || !Object.hasOwn(providers, providerName)) {
+    throw new Error("expected host or container mode, socket path, and a supported model provider");
+  }
+  const provider = providers[providerName];
+  if (mode === "host") startHost(socketPath, provider);
+  else startContainer(socketPath, provider, command);
+}
+
+module.exports = { allowsRequest, providers };
