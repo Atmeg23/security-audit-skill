@@ -8,9 +8,9 @@
 #   CONTAINER_ENGINE        docker (default) or podman
 #   SECURITY_AUDIT_IMAGE    image name (default security-audit)
 #   SECURITY_AUDIT_ENV      names of the variables to pass in, for the model provider login
-#                           (default ANTHROPIC_API_KEY OPENAI_API_KEY; only the ones that are set are passed;
+#                           (defaults to the selected provider API key online; empty offline;
 #                           an empty value passes none)
-#   SECURITY_AUDIT_NETWORK  offline by default (none); for online use, a dedicated network with restricted egress
+#   SECURITY_AUDIT_PROVIDER  optional model relay: openai or anthropic (requires Linux and host Node.js)
 #   SECURITY_AUDIT_MEMORY, SECURITY_AUDIT_CPUS, SECURITY_AUDIT_PIDS, SECURITY_AUDIT_TMPFS   limits
 #   SECURITY_AUDIT_USER     uid:gid in the container (default: yours, so the output files are yours)
 set -eu
@@ -18,11 +18,11 @@ set -eu
 usage() { echo "usage: $0 <repo-path> <output-dir> [-- command and arguments]" >&2; exit 2; }
 die() { echo "run.sh: $*" >&2; exit 2; }
 
-network=${SECURITY_AUDIT_NETWORK:-none}
-case $network in
-  none) ;;
-  bridge|host|default|podman|private|slirp4netns|pasta|ns|*:*) die "use none or a dedicated network with restricted egress" ;;
-  *[!A-Za-z0-9_.-]*|-*) die "invalid network name" ;;
+[ "${SECURITY_AUDIT_NETWORK:-none}" = none ] || die "custom networks are disabled; use SECURITY_AUDIT_PROVIDER"
+provider=${SECURITY_AUDIT_PROVIDER:-}
+case $provider in
+  ''|openai|anthropic) ;;
+  *) die "SECURITY_AUDIT_PROVIDER must be openai or anthropic" ;;
 esac
 
 [ $# -ge 2 ] || usage
@@ -64,13 +64,41 @@ user=${SECURITY_AUDIT_USER:-$(id -u):$(id -g)}
 uid=${user%%:*}
 gid=${user#*:}
 
+if [ -n "$provider" ]; then
+  [ "$(uname -s)" = Linux ] || die "online mode requires a Linux host and local container engine"
+  [ "$uid" = "$(id -u)" ] || die "online mode requires the host UID to access the private relay"
+  command -v node >/dev/null || die "online mode requires Node.js on the host"
+  scripts=$(resolve "$(dirname -- "$0")") || die "cannot locate model relay"
+  relay_dir=$(mktemp -d /tmp/security-audit-egress.XXXXXXXX) || die "cannot create model relay directory"
+  relay_pid=
+  cleanup() {
+    [ -z "$relay_pid" ] || kill "$relay_pid" 2>/dev/null || :
+    rm -f -- "$relay_dir/model.sock"
+    rmdir -- "$relay_dir"
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  (umask 077; exec node "$scripts/model-egress.cjs" host "$relay_dir/model.sock" "$provider") &
+  relay_pid=$!
+  retries=0
+  while [ ! -S "$relay_dir/model.sock" ]; do
+    kill -0 "$relay_pid" 2>/dev/null || die "model relay failed to start"
+    [ "$retries" -lt 50 ] || die "model relay startup timed out"
+    retries=$((retries + 1))
+    sleep 0.1
+  done
+  [ "$#" -gt 0 ] || set -- bash
+  set -- node /opt/model-egress.cjs container /audit/model.sock "$provider" "$@"
+fi
+
 # "$@" holds the command. Put the image before it, then the run options before the image.
 set -- "${SECURITY_AUDIT_IMAGE:-security-audit}" "$@"
 set -- --rm --init \
   --read-only \
   --cap-drop ALL \
   --security-opt no-new-privileges \
-  --network "$network" \
+  --network none \
   --pids-limit "${SECURITY_AUDIT_PIDS:-1024}" \
   --memory "${SECURITY_AUDIT_MEMORY:-6g}" \
   --cpus "${SECURITY_AUDIT_CPUS:-2}" \
@@ -83,15 +111,22 @@ set -- --rm --init \
   --mount "type=bind,src=$out,dst=/audit/out" \
   "$@"
 
+[ -z "$provider" ] || set -- --mount "type=bind,src=$relay_dir/model.sock,dst=/audit/model.sock,readonly" "$@"
 # podman: keep your uid inside the container, so that the bind mounts are writable as you.
 [ "$engine" != podman ] || set -- --userns=keep-id "$@"
 [ ! -t 0 ] || [ ! -t 1 ] || set -- -it "$@"
 
 # Pass each named variable by name only, so that its value is not on the command line. Unset ones are skipped.
 set -f
-for name in ${SECURITY_AUDIT_ENV-ANTHROPIC_API_KEY OPENAI_API_KEY}; do
+credential=
+case $provider in
+  openai) credential=OPENAI_API_KEY ;;
+  anthropic) credential=ANTHROPIC_API_KEY ;;
+esac
+for name in ${SECURITY_AUDIT_ENV-$credential}; do
   case $name in *[!A-Za-z0-9_]* | [0-9]*) die "not a variable name: $name" ;; esac
   if eval "[ -n \"\${$name+x}\" ]"; then set -- --env "$name" "$@"; fi
 done
 
-exec "$engine" run "$@"
+if [ -z "$provider" ]; then exec "$engine" run "$@"; fi
+"$engine" run "$@"

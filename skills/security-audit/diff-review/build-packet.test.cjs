@@ -594,7 +594,7 @@ test("states the tool-call budget from the change size or from --budget", (t) =>
   }
 });
 
-test("finds the threat model at each known path", (t) => {
+test("finds the threat model at each known path", { skip: process.platform !== "linux" }, (t) => {
   const repo = makeRepo(t, { "src/a.js": "one\n" });
   write(repo, { "src/a.js": "two\n" });
   const find = (...args) => build(parseArgs(["--repo", repo, "--base", "HEAD", "--head", "WORKTREE", ...args])).meta.threat_model;
@@ -623,7 +623,7 @@ test("finds the threat model at each known path", (t) => {
   assert.deepEqual([find("--threat-model", "docs/none.md").path, find("--threat-model", "docs/none.md").source], [null, "none"]);
 });
 
-test("finds a threat model at another path when no known path exists", (t) => {
+test("finds a threat model at another path when no known path exists", { skip: process.platform !== "linux" }, (t) => {
   const repo = makeRepo(t, { "src/a.js": "one\n", ".scanner/threat_model.md": MODEL, "tests/fixtures/THREAT-MODEL.md": "# Fixture\n" });
   write(repo, { "src/a.js": "two\n" });
   const meta = build(parseArgs(["--repo", repo, "--base", "HEAD", "--head", "WORKTREE"])).meta;
@@ -862,7 +862,7 @@ test("a rename out of a reviewed path keeps its review", (t) => {
   assert.deepEqual(buildIn(tests).meta.files.map((f) => [f.path, f.role]), [["src/a.js", "review"], ["tests/a.test.js", "low"]]);
 });
 
-test("--head WORKTREE reads a link as its target and does not read a large or binary file", (t) => {
+test("--head WORKTREE reads the link text and excludes large or binary files", { skip: process.platform !== "linux" }, (t) => {
   const repo = makeRepo(t, { "src/a.js": "one\n" });
   write(repo, { "src/blob.js": Buffer.from([1, 0, 2]), "src/huge.js": "x".repeat(1024 * 1024 + 1), "src/empty.js": "" });
   fs.symlinkSync("/etc/hostname", path.join(repo, "src/link.js"));
@@ -878,14 +878,14 @@ test("a surface heading can be at level two, three, or four, and a deeper headin
   assert.deepEqual(surfaces.map((s) => [s.id, s.globs]), [["S1", ["a/**", "b/**"]], ["S2", ["d/**"]]]);
 });
 
-test("WORKTREE bounds file context and reports truncation", (t) => {
+test("WORKTREE bounds file context and reports truncation", { skip: process.platform !== "linux" }, (t) => {
   const repo = makeRepo(t, { "src/a.js": "old\n" });
   write(repo, { "src/a.js": "// context\n".repeat(16000) });
   const { meta } = buildIn(repo, "--head", "WORKTREE");
   assert.ok(meta.warnings.includes("Context truncated for src/a.js at 160000 bytes"));
 });
 
-test("reviews uncommitted changes with --head WORKTREE", (t) => {
+test("reviews uncommitted changes with --head WORKTREE", { skip: process.platform !== "linux" }, (t) => {
   const repo = makeRepo(t, { "src/a.js": "one\n", "src/b.js": "one\n" });
   assert.equal(buildIn(repo, "--head", "WORKTREE").packet, null);
   write(repo, { "src/a.js": "two\n", "src/b.js": "two\n", "THREAT-MODEL.md": MODEL });
@@ -899,10 +899,16 @@ test("reviews uncommitted changes with --head WORKTREE", (t) => {
   assert.equal(buildIn(repo).packet, null);
 });
 
-test("--head WORKTREE includes files that are not tracked", (t) => {
+test("--head WORKTREE includes files that are not tracked", { skip: process.platform !== "linux" }, (t) => {
   const repo = makeRepo(t, { "src/a.js": "one\n" });
   write(repo, { "src/a.js": "two\n", "src/new.js": "exec(user);\n" });
   assert.deepEqual(buildIn(repo, "--head", "WORKTREE").meta.files.map((f) => f.path), ["src/a.js", "src/new.js"]);
+});
+
+test("WORKTREE refuses a snapshot over the per-file limit", { skip: process.platform !== "linux" }, (t) => {
+  const repo = makeRepo(t, { "src/a.js": "one\n" });
+  fs.truncateSync(path.join(repo, "src/a.js"), 16 * 1024 * 1024 + 1);
+  assert.throws(() => buildIn(repo, "--head", "WORKTREE"), /snapshot byte limit exceeded/);
 });
 
 test("--baseline puts the findings of the last audit in the files of the change into the packet", (t) => {

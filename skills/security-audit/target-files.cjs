@@ -128,7 +128,7 @@ function readOpen(fd, size, maxBytes) {
   const chunk = Buffer.allocUnsafe(64 * 1024);
   let total = 0;
   for (;;) {
-    const n = fs.readSync(fd, chunk, 0, chunk.length, total);
+    const n = fs.readSync(fd, chunk, 0, Math.min(chunk.length, maxBytes - total + 1), total);
     if (n === 0) break;
     total += n;
     if (total > maxBytes) return { skip: `larger than ${maxBytes} bytes` };

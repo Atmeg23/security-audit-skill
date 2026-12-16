@@ -18,7 +18,7 @@ docker build -f containers/Dockerfile -t security-audit --build-arg HARNESS_NPM=
 
 ```bash
 mkdir -p ~/audits
-SECURITY_AUDIT_NETWORK=audit-egress containers/run.sh ~/src/target ~/audits/target -- opencode
+SECURITY_AUDIT_PROVIDER=anthropic containers/run.sh ~/src/target ~/audits/target -- claude
 ```
 
 `run.sh <repo-path> <output-dir> [-- command]` mounts the repository read-only at `/audit/repo` and the output directory read-write at `/audit/out`. Without a command, it starts a shell. Ask the agent to audit `/audit/repo` and to write to `/audit/out`. The session starts in an empty `HOME`, outside the repository, so the repository's agent instructions and harness settings do not load. Each start copies the skill, read-only, into the skills directory of each harness in that `HOME`. Give a normal clone as the repository, not a git worktree: the `.git` file of a worktree points outside the mount.
@@ -32,7 +32,7 @@ What it sets, and why:
 | no host home, no `~/.config`, no Docker socket | The agent sees no keys, logins, or settings of yours; the socket would give root on the host. `run.sh` refuses a repository or output directory that is or holds your home directory |
 | `--cap-drop ALL`, `--security-opt no-new-privileges`, `--user` your uid | No root powers in the container; the output files are yours |
 | `--pids-limit`, `--memory`, `--cpus` | A runaway process cannot take the host down |
-| `--env NAME` for each name in `SECURITY_AUDIT_ENV` | Only the model login that you name goes in, by name, so the value is not on the command line. The default is `ANTHROPIC_API_KEY OPENAI_API_KEY` |
+| `--env NAME` for each name in `SECURITY_AUDIT_ENV` | Values stay off the command line. Online mode defaults to the selected provider's API key. Offline mode passes no host variables by default. |
 
 The header of `run.sh` lists what you can change: the engine (`CONTAINER_ENGINE=podman`), the image, the limits, and the network. With rootless Docker, set `SECURITY_AUDIT_USER=0:0`: root in a rootless container is your user on the host. Podman gets `--userns=keep-id`. When your uid has no user in the image (for example 501 on macOS), `os.userInfo()` throws in the container. OpenCode 1.19.6 and Claude Code 2.1.346 still start; if your harness does not, set `SECURITY_AUDIT_USER=1000:1000` on Docker Desktop, which maps file ownership (on Linux, the output directory must then be writable by uid 1000).
 
@@ -42,7 +42,9 @@ Harness settings that are not secret (a model, a provider) go in through an envi
 
 ## Network
 
-The container defaults to `--network none`. For online use, provision a dedicated network such as `audit-egress` and enforce access only to the selected model provider with an egress proxy or firewall. Pass the network name with `SECURITY_AUDIT_NETWORK`. The launcher rejects standard unrestricted modes such as `bridge` and `host`. The operator is responsible for enforcing and verifying the named network's egress policy before using it.
+The launcher always uses `--network none`. For online model requests, select `SECURITY_AUDIT_PROVIDER=openai` or `anthropic`. This starts a host relay on a private Unix socket and mounts only that socket into the container. The relay uses verified HTTPS to the selected provider's fixed API hostname and forwards only HTTP requests under `/v1/`. It does not follow redirects or support HTTP tunnels. The container relay sets `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` for its command.
+
+Online mode requires host Node.js, a local Linux container engine with Unix socket bind mounts, and an API key. Use a harness that honors the matching base URL or configure its provider to use that endpoint. Login flows, arbitrary outbound HTTP, and other providers are outside this relay's scope. Rebuild the image after changing the relay.
 
 ## Target code (six-phase audit)
 

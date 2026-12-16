@@ -72,15 +72,15 @@ const RUNTIME_ENV = [
 ];
 const HARNESS_ENV = {
   opencode: [],
-  claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"],
-  codex: ["OPENAI_API_KEY", "CODEX_HOME"],
+  claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"],
+  codex: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME"],
   copilot: ["COPILOT_GITHUB_TOKEN", "COPILOT_HOME"],
   agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
   command: [],
 };
 const OPENCODE_PROVIDER_ENV = {
-  anthropic: ["ANTHROPIC_API_KEY"],
-  openai: ["OPENAI_API_KEY"],
+  anthropic: ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"],
+  openai: ["OPENAI_API_KEY", "OPENAI_BASE_URL"],
   google: ["GOOGLE_GENERATIVE_AI_API_KEY"],
   openrouter: ["OPENROUTER_API_KEY"],
 };

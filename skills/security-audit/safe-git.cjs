@@ -16,11 +16,10 @@
  *   includes it. An include can only set keys that are not set here, as the repository file itself can, and an
  *   include of a FIFO only blocks git: the first commands on a repository time out after LIMITS.prepareMs, and
  *   gitTarget refuses.
- * - The filter, diff, and merge drivers of the repository and worktree scopes are listed (`git config --list
- *   --show-scope`, includes followed) and each command is set to "" (filter.<driver>.required to false). A driver
+ * - The filter, diff, and merge drivers in the effective config are listed (includes followed), and each command
+ *   is set to "" (filter.<driver>.required to false). A driver
  *   with an empty command does not run. There is no way to stop .gitattributes from naming a driver: the attributes
- *   of the repository ($GIT_DIR/info/attributes, .gitattributes) are above core.attributesFile. The drivers of the
- *   global and system configuration are the user's own and run as before. When the list fails, when it has more than
+ *   of the repository ($GIT_DIR/info/attributes, .gitattributes) are above core.attributesFile. When the list fails, when it has more than
  *   LIMITS.overrides settings, or when the overrides do not fit in the environment (E2BIG), gitTarget refuses.
  * - diff, show, and log get --no-ext-diff --no-textconv --no-color; diff also gets --ignore-submodules=dirty, because a diff of
  *   the work tree runs `git status` in each submodule, with the filters of the submodule configuration.
@@ -31,10 +30,8 @@
  *   repository directory, or the directory itself, that has a .git entry). A directory that is a git directory itself
  *   (HEAD, objects, refs; no .git entry) and has a work tree is refused. Else gitTarget throws GitRefused, and the
  *   script stops with exit status 2 (rethrowRefused keeps a fallback from hiding it). A submodule or a linked worktree
- *   sets core.worktree to that same directory and is accepted. GIT_DIR and GIT_WORK_TREE in the environment of the
- *   user are not handled: with them, git can use another repository than the one that the check finds, and a valid
- *   setup can be refused.
- * - The global and system configuration are not changed.
+ *   sets core.worktree to that same directory and is accepted.
+ * - Git runs with a small runtime environment, without ambient Git settings or global and system config.
  */
 
 const fs = require("fs");
@@ -56,6 +53,7 @@ const FIXED_CONFIG = [
   ["core.fsmonitor", "false"],
   // No hook runs from a read command; a path that is not a directory has no hooks.
   ["core.hooksPath", os.devNull],
+  ["core.attributesFile", "/dev/null"],
   ["diff.external", ""],
   // log.showSignature runs gpg.program; diff.submodule=diff runs git in the submodule.
   ["log.showSignature", "false"],
@@ -63,7 +61,11 @@ const FIXED_CONFIG = [
   ["submodule.recurse", "false"],
   ["protocol.allow", "never"],
 ];
-const FIXED_ENV = { GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
+const FIXED_ENV = {
+  GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "",
+  GIT_NO_LAZY_FETCH: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1",
+};
+const RUNTIME_ENV = new Set(["PATH", "SYSTEMROOT", "WINDIR", "PATHEXT", "HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]);
 
 /**
  * gitTarget did not run git: the repository configuration moves the work tree, blocks git, or cannot be overridden.
@@ -94,10 +96,11 @@ function discoveryRoot(dir) {
   }
 }
 
-/** The environment of a git process: `config` pairs appended to the GIT_CONFIG_COUNT entries of `base`. */
+/** The environment of a Git process, with explicitly supplied configuration overrides. */
 function configEnv(base, config) {
-  const env = { ...base, ...FIXED_ENV };
-  let n = /^\d+$/.test(base.GIT_CONFIG_COUNT || "") ? Number(base.GIT_CONFIG_COUNT) : 0;
+  const env = Object.fromEntries(Object.entries(base).filter(([name]) => RUNTIME_ENV.has(name.toUpperCase())));
+  Object.assign(env, FIXED_ENV);
+  let n = 0;
   for (const [key, value] of config) {
     env[`GIT_CONFIG_KEY_${n}`] = key;
     env[`GIT_CONFIG_VALUE_${n}`] = value;
@@ -112,28 +115,21 @@ const timedOut = (error) => error.code === "ETIMEDOUT" || Boolean(error.signal);
 const slow = () => new GitRefused(`git refused: git did not answer in ${LIMITS.prepareMs / 1000} s (an include.path in the repository configuration can name a FIFO); audit a fresh clone`);
 
 /**
- * The overrides of the drivers in the repository and worktree configuration of `repo`. A git without --show-scope
- * (before 2.26) gets the overrides of the drivers of every scope. Throws GitRefused when the list fails.
+ * The overrides of drivers in the effective configuration of `repo`. Throws GitRefused when the list fails.
  */
 function driverOverrides(repo, env) {
-  // -z: "<scope>\0<key>\n<value>\0" with --show-scope, else "<key>\n<value>\0". A key has no newline.
+  // -z: "<key>\n<value>\0". A key has no newline.
   let entries;
   try {
-    const items = run(repo, ["config", "--list", "-z", "--show-scope"], env).toString("utf8").split("\0");
-    entries = [];
-    for (let i = 0; i + 1 < items.length; i += 2) entries.push([items[i], items[i + 1]]);
+    entries = run(repo, ["config", "--list", "-z", "--includes"], env).toString("utf8").split("\0");
   } catch (error) {
     if (START_ERRORS.test(error.code || "")) throw error;
-    if (timedOut(error)) throw slow();
-    try { entries = run(repo, ["config", "--list", "-z"], env).toString("utf8").split("\0").map((item) => ["unknown", item]); } catch (again) {
-      if (START_ERRORS.test(again.code || "")) throw again;
-      throw timedOut(again) ? slow() : new GitRefused("git refused: git cannot list the repository configuration, so its filter and diff drivers cannot be turned off; audit a fresh clone");
-    }
+    throw timedOut(error) ? slow() : new GitRefused("git refused: git cannot list the repository configuration, so its filter and diff drivers cannot be turned off; audit a fresh clone");
   }
   const names = { filter: new Set(), diff: new Set(), merge: new Set() };
-  for (const [scope, item] of entries) {
+  for (const item of entries) {
     const m = DRIVER_KEY.exec(item.split("\n")[0]);
-    if (m && scope !== "global" && scope !== "system" && scope !== "command") names[m[1]].add(m[2]);
+    if (m) names[m[1]].add(m[2]);
   }
   const overrides = [];
   for (const [section, set] of Object.entries(names)) {
@@ -194,9 +190,10 @@ function gitTarget(repo, args, options = {}) {
   let full = args;
   if (command === "diff") full = [command, ...NO_DIFF_DRIVERS, "--ignore-submodules=dirty", ...rest];
   else if (command === "show" || command === "log") full = [command, ...NO_DIFF_DRIVERS, ...rest];
-  const { env: extra, config: own, ...execOptions } = options;
+  const { env: extra, config: own, snapshot, ...execOptions } = options;
+  const location = snapshot ? [`--work-tree=${snapshot}`] : [];
   try {
-    return execFileSync("git", ["-C", path.resolve(repo), ...full], {
+    return execFileSync("git", ["-C", path.resolve(repo), ...location, ...full], {
       stdio: ["ignore", "pipe", "ignore"], timeout: LIMITS.timeoutMs, ...execOptions,
       env: { ...configEnv(process.env, [...(own || []), ...config]), ...(extra || {}) },
     });

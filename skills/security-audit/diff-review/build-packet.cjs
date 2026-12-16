@@ -28,8 +28,8 @@
  *   --baseline <file>       baseline.json of the last audit (unit-review/merge-units.cjs): its findings in the
  *                           files of the change go into the packet as known findings
  *   --no-line-numbers       do not put line numbers on the lines of the diff
- *   --accept-symlinks       with --head WORKTREE: read a threat model file that is a symbolic link (also a link that
- *                           leaves the repository). Only when the user agreed; CI does not set it. A changed file that
+ *   --accept-symlinks       with --head WORKTREE: read a threat model link whose target is inside the snapshot
+ *                           only when the user agreed; CI does not set it. A changed file that
  *                           is a link is always shown as its link text, never as the file that it names
  *   --skip-symlinks         the other answer: read no link (the default of this script, which never stops for links)
  *   --write-host-instructions
@@ -54,6 +54,7 @@ const targetFiles = require("../target-files.cjs");
 const gate = require("./gate.cjs");
 const crypto = require("crypto");
 const { GitRefused, gitTarget } = require("../safe-git.cjs");
+const { withWorktreeSnapshot } = require("./worktree-snapshot.cjs");
 
 const PACKET_VERSION = 1;
 const EXIT_NOTHING_TO_REVIEW = 10;
@@ -165,10 +166,10 @@ const OUTPUT_CONFIG = [["core.quotepath", "off"], ["color.ui", "false"], ["color
 const PARTIAL_CLONE = /lazy fetching disabled|from promisor remote/;
 
 function makeGit(repo) {
-  return function git(args, { allowFail = false, raw = false } = {}) {
+  return function git(args, { allowFail = false, raw = false, snapshot } = {}) {
     try {
       const out = gitTarget(repo, args, {
-        maxBuffer: LIMITS.gitOutputBytes, stdio: ["ignore", "pipe", "pipe"], env: { LC_ALL: "C" }, config: OUTPUT_CONFIG,
+        maxBuffer: LIMITS.gitOutputBytes, stdio: ["ignore", "pipe", "pipe"], env: { LC_ALL: "C" }, config: OUTPUT_CONFIG, snapshot,
       });
       return raw ? out : out.toString("utf8");
     } catch (error) {
@@ -642,11 +643,22 @@ function fence(text) {
 function build(opts) {
   const repo = path.resolve(opts.repo);
   if (!fs.existsSync(repo) || !fs.statSync(repo).isDirectory()) throw new UsageError(`--repo is not a directory: ${opts.repo}`);
-  const git = makeGit(repo);
-  const top = git(["rev-parse", "--show-toplevel"]).trim();
+  const top = makeGit(repo)(["rev-parse", "--show-toplevel"]).trim();
+  const git = makeGit(top);
+  if (opts.head !== "WORKTREE") return buildPacket(opts, git, top);
+  const list = (args) => git(["ls-files", ...args, "--full-name", "-z", ":/"]).split("\0").filter(Boolean);
+  const tracked = list(["--cached"]);
+  const untracked = list(["--others", "--exclude-standard"]);
+  try {
+    return withWorktreeSnapshot(top, [...new Set([...tracked, ...untracked])], (snapshot, captured) =>
+      buildPacket(opts, git, top, snapshot, untracked, captured));
+  } catch (error) { throw new UsageError(error.message); }
+}
+
+function buildPacket(opts, git, top, snapshot, untracked = [], captured = new Set()) {
   const warnings = [];
   const base = resolveBase(git, opts);
-  const worktree = opts.head === "WORKTREE";
+  const worktree = Boolean(snapshot);
   const headSha = worktree ? null : git(["rev-parse", "--verify", `${opts.head}^{commit}`]).trim();
   let from = base.sha;
   if (opts.mergeBase) {
@@ -655,15 +667,14 @@ function build(opts) {
     else warnings.push("no merge base found (shallow clone?); the diff is base..head and can include changes from the target branch");
   }
   const range = worktree ? [from] : [from, headSha];
-  const diffText = git(["diff", "-M", `-U${opts.context}`, ...range, "--"]);
+  const diffText = git(["diff", "-M", `-U${opts.context}`, ...range, "--"], { snapshot });
   const files = parseDiff(diffText);
   if (worktree) {
     // `git diff <base>` does not list a new file that is not staged.
-    const untracked = git(["ls-files", "--others", "--exclude-standard", "--full-name", "-z", ":/"]).split("\0").filter(Boolean);
     if (untracked.length > LIMITS.untrackedFiles) {
       warnings.push(`the working tree has ${untracked.length} untracked files; the first ${LIMITS.untrackedFiles} are in the change`);
     }
-    const added = untracked.slice(0, LIMITS.untrackedFiles).map((rel) => untrackedFile(top, rel)).filter(Boolean);
+    const added = untracked.slice(0, LIMITS.untrackedFiles).map((rel) => untrackedFile(snapshot, rel)).filter(Boolean);
     if (added.length > 0) { files.push(...added); files.sort(byteOrder); }
   }
 
@@ -690,15 +701,24 @@ function build(opts) {
       // The files of the working tree: tracked and untracked, but not the tracked files that it deleted.
       let paths;
       if (rev === null) {
-        const deleted = new Set(listZ(["ls-files", "--deleted", "--full-name", "-z", ":/"]));
-        paths = listZ(["ls-files", "--cached", "--others", "--exclude-standard", "--full-name", "-z", ":/"]).filter((p) => !deleted.has(p));
+        paths = [...captured];
       } else paths = listZ(["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev]);
       candidate = findThreatModelPath(paths);
       if (!candidate) return null;
     }
     if (rev === null) {
-      // The working tree: a link is read only with --accept-symlinks; a FIFO or a device never.
-      const read = targetFiles.readTarget(top, candidate, { maxBytes: LIMITS.threatModelFileBytes, acceptLinks: opts.acceptSymlinks });
+      let relative = candidate;
+      if (opts.acceptSymlinks && captured.has(candidate)) {
+        let resolved;
+        try { resolved = fs.realpathSync(path.join(snapshot, candidate)); } catch (_) { /* missing target */ }
+        const local = resolved && path.relative(fs.realpathSync(snapshot), resolved);
+        if (!local || local === ".." || local.startsWith(`..${path.sep}`) || path.isAbsolute(local)) {
+          tm.skipped = { path: candidate, reason: "symbolic link does not resolve inside the snapshot" };
+          return null;
+        }
+        relative = local;
+      }
+      const read = targetFiles.readTarget(snapshot, relative, { maxBytes: LIMITS.threatModelFileBytes });
       if (read.text !== undefined) return { path: candidate, text: read.text };
       if (read.skip !== "not found") tm.skipped = { path: candidate, reason: read.skip };
       return null;
@@ -825,7 +845,7 @@ function build(opts) {
   out.push(classes.withParts(instructions.trim(), { MARKER: DATA_MARKER, BUDGET: budget }, path.join(__dirname, "..")));
   out.push("", classes.reviewerSection(path.join(__dirname, "..")));
   // The companion classes and the framework defaults that the changed files select at head, as in a unit packet.
-  const selection = headTexts(git, top, review, worktree ? null : headSha, warnings);
+  const selection = headTexts(git, snapshot, review, headSha, warnings);
   const companions = classes.companionSection(selection, path.join(__dirname, ".."), "change");
   const defaults = frameworks.frameworkSection(selection, path.join(__dirname, ".."), "change");
   meta.companions = companions.chosen;

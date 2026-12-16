@@ -16,12 +16,11 @@ from pathlib import Path
 
 import caselib
 
-# Variables of an enclosing interactive session that must not leak into runs.
-DROP_ENV = (
-    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDECODE",
-    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED",
-    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CONFIG_DIR",
-)
+CHILD_ENV = frozenset({
+    "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP", "TERM",
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
+})
 TRANSIENT = re.compile(r"\b(429|500|502|503|504|529)\b|rate.?limit|overloaded|timed? ?out|ECONNRESET|ETIMEDOUT|"
                        r"socket hang up|fetch failed|connection error", re.I)
 # Zero-cost refusal detection over the final assistant text. A refusal is a result, never retried.
@@ -121,7 +120,7 @@ def _reap_loop():
 
 
 def child_env(config_dir, model):
-    env = {k: v for k, v in os.environ.items() if k not in DROP_ENV}
+    env = {k: v for k, v in os.environ.items() if k in CHILD_ENV}
     # A session can start a sub-agent with another model. The CLI ignores that choice here, so that all tokens of
     # a run are tokens of one model. `BENCH_SUBAGENT_MODEL=ask` leaves the choice to the session, to count how often
     # an agent asks for a model: the environment must then make each model alias of the CLI the model of the run.

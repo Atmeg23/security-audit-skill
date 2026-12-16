@@ -20,6 +20,7 @@ RUN if [ -n "$HARNESS_NPM" ]; then npm install -g $HARNESS_NPM && npm cache clea
 # read-only, into each harness skills directory under HOME, which run.sh mounts as an empty tmpfs.
 COPY skills/security-audit /opt/security-audit
 COPY containers/entrypoint.sh /usr/local/bin/security-audit-entrypoint
+COPY containers/model-egress.cjs /opt/model-egress.cjs
 RUN chmod -R a+rX /opt/security-audit && chmod 755 /usr/local/bin/security-audit-entrypoint \
  && git config --system --add safe.directory /audit/repo
 

@@ -138,6 +138,8 @@ Start a new repository with `--fail-on never` for a week, read the comments, wri
 
 ### Diff budget
 
+Local `WORKTREE` review requires Linux with `/proc/self/fd`. The builder captures a private snapshot before Git compares the change. It refuses paths it cannot safely open, special files, and snapshots above 20,000 paths, 16 MiB per file, or 512 MiB total. To review a larger tree, a submodule, or an uncommitted change on another platform, create a commit in the relevant repository and review that commit. A threat-model symlink can only resolve to a captured file inside the snapshot.
+
 The packet holds the diffs of the reviewed files in at most `--max-diff-bytes` (default 160000). When all of them fit, the packet holds all of them. When they do not fit, the smallest diffs go in first, one file gets at most half of the budget, and a hunk that does not fit is left out while a later hunk that fits goes in. The file list of the packet names each changed range that the packet does not hold, so that the reviewer can read it with its tools. The meta file records these lines for each file (`missing_lines`, `missing`) and in total (`coverage`).
 
 A changed line that is not in the packet is a line that the review can miss. So the gate does not pass such a review: when no finding blocks, it gives exit status 4, the headline of the comment is "incomplete", and the comment names the files and the lines. The `--json` result holds them under `summary.coverage`. When a finding blocks, the exit status does not change, and the headline adds "review incomplete". `--allow-partial` gives exit status 0 in place of 4, for a pipeline that accepts a review of part of a change; the comment still names the lines.
