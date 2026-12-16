@@ -45,6 +45,7 @@
  */
 
 const fs = require("fs");
+const { StringDecoder } = require("string_decoder");
 const path = require("path");
 const classes = require("../attack-classes.cjs");
 const frameworks = require("../framework-defaults.cjs");
@@ -512,7 +513,7 @@ function renderFileDiff(file, lineNumbers, maxBytes) {
  * LIMITS.selectionFiles files, each cut at LIMITS.selectionFileBytes. `headSha` null is the working tree, where a link
  * is its target path, as git shows it. A file that cannot be read has the text "".
  */
-function headTexts(git, top, review, headSha) {
+function headTexts(git, top, review, headSha, warnings) {
   return review.filter((f) => f.status !== "deleted" && !f.binary).slice(0, LIMITS.selectionFiles).map((f) => {
     let text = "";
     if (headSha) text = git(["show", `${headSha}:${f.path}`], { allowFail: true }) || "";
@@ -521,7 +522,26 @@ function headTexts(git, top, review, headSha) {
         const full = path.join(top, f.path);
         const stat = fs.lstatSync(full);
         if (stat.isSymbolicLink()) text = fs.readlinkSync(full);
-        else if (stat.isFile()) text = fs.readFileSync(full, "utf8");
+        else if (stat.isFile()) {
+          const opened = targetFiles.openTarget(top, f.path);
+          if (opened.skip) {
+            warnings.push(`Context skipped for ${visible(f.path)}: ${opened.skip}`);
+          } else {
+            try {
+              const buffer = Buffer.alloc(LIMITS.selectionFileBytes + 1);
+              let bytes = 0;
+              while (bytes < buffer.length) {
+                const count = fs.readSync(opened.fd, buffer, bytes, buffer.length - bytes, bytes);
+                if (count === 0) break;
+                bytes += count;
+              }
+              if (bytes > LIMITS.selectionFileBytes) {
+                warnings.push(`Context truncated for ${visible(f.path)} at ${LIMITS.selectionFileBytes} bytes`);
+                text = new StringDecoder("utf8").write(buffer.subarray(0, LIMITS.selectionFileBytes));
+              } else text = buffer.toString("utf8", 0, bytes);
+            } finally { fs.closeSync(opened.fd); }
+          }
+        }
       } catch (_) { /* not readable: no text */ }
     }
     return { path: f.path, text: text.slice(0, LIMITS.selectionFileBytes) };
@@ -538,9 +558,13 @@ function untrackedFile(top, rel) {
     if (stat.isSymbolicLink()) { text = fs.readlinkSync(full); file.link = true; } else if (!stat.isFile()) return null;
     else if (stat.size > LIMITS.untrackedFileBytes) { file.binary = true; return file; }
     else {
-      const data = fs.readFileSync(full);
-      if (data.subarray(0, 8000).includes(0)) { file.binary = true; return file; }
-      text = data.toString("utf8");
+      const opened = targetFiles.openTarget(top, rel);
+      if (opened.skip) return null;
+      try {
+        const data = targetFiles.readOpen(opened.fd, opened.size, LIMITS.untrackedFileBytes);
+        if (data.skip || data.buffer.subarray(0, 8000).includes(0)) { file.binary = true; return file; }
+        text = data.text;
+      } finally { fs.closeSync(opened.fd); }
     }
   } catch (error) { return null; }
   if (text === "") return file;
@@ -801,7 +825,7 @@ function build(opts) {
   out.push(classes.withParts(instructions.trim(), { MARKER: DATA_MARKER, BUDGET: budget }, path.join(__dirname, "..")));
   out.push("", classes.reviewerSection(path.join(__dirname, "..")));
   // The companion classes and the framework defaults that the changed files select at head, as in a unit packet.
-  const selection = headTexts(git, top, review, worktree ? null : headSha);
+  const selection = headTexts(git, top, review, worktree ? null : headSha, warnings);
   const companions = classes.companionSection(selection, path.join(__dirname, ".."), "change");
   const defaults = frameworks.frameworkSection(selection, path.join(__dirname, ".."), "change");
   meta.companions = companions.chosen;

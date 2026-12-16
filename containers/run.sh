@@ -10,13 +10,20 @@
 #   SECURITY_AUDIT_ENV      names of the variables to pass in, for the model provider login
 #                           (default ANTHROPIC_API_KEY OPENAI_API_KEY; only the ones that are set are passed;
 #                           an empty value passes none)
-#   SECURITY_AUDIT_NETWORK  a network for --network, for example one that has only an egress proxy (default bridge)
+#   SECURITY_AUDIT_NETWORK  offline by default (none); for online use, a dedicated network with restricted egress
 #   SECURITY_AUDIT_MEMORY, SECURITY_AUDIT_CPUS, SECURITY_AUDIT_PIDS, SECURITY_AUDIT_TMPFS   limits
 #   SECURITY_AUDIT_USER     uid:gid in the container (default: yours, so the output files are yours)
 set -eu
 
 usage() { echo "usage: $0 <repo-path> <output-dir> [-- command and arguments]" >&2; exit 2; }
 die() { echo "run.sh: $*" >&2; exit 2; }
+
+network=${SECURITY_AUDIT_NETWORK:-none}
+case $network in
+  none) ;;
+  bridge|host|default|podman|private|slirp4netns|pasta|ns|*:*) die "use none or a dedicated network with restricted egress" ;;
+  *[!A-Za-z0-9_.-]*|-*) die "invalid network name" ;;
+esac
 
 [ $# -ge 2 ] || usage
 repo_arg=$1
@@ -63,6 +70,7 @@ set -- --rm --init \
   --read-only \
   --cap-drop ALL \
   --security-opt no-new-privileges \
+  --network "$network" \
   --pids-limit "${SECURITY_AUDIT_PIDS:-1024}" \
   --memory "${SECURITY_AUDIT_MEMORY:-6g}" \
   --cpus "${SECURITY_AUDIT_CPUS:-2}" \
@@ -77,7 +85,6 @@ set -- --rm --init \
 
 # podman: keep your uid inside the container, so that the bind mounts are writable as you.
 [ "$engine" != podman ] || set -- --userns=keep-id "$@"
-[ -z "${SECURITY_AUDIT_NETWORK:-}" ] || set -- --network "$SECURITY_AUDIT_NETWORK" "$@"
 [ ! -t 0 ] || [ ! -t 1 ] || set -- -it "$@"
 
 # Pass each named variable by name only, so that its value is not on the command line. Unset ones are skipped.

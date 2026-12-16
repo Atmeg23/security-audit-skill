@@ -65,11 +65,44 @@ const AGENT = "auditreader";
 const READ_TOOLS = ["read", "glob", "grep", "list"];
 const EXIT = Object.freeze({ missing: 3, notApproved: 4, selfTest: 5 });
 
+const RUNTIME_ENV = [
+  "PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR",
+  "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TERM",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+];
+const HARNESS_ENV = {
+  opencode: [],
+  claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"],
+  codex: ["OPENAI_API_KEY", "CODEX_HOME"],
+  copilot: ["COPILOT_GITHUB_TOKEN", "COPILOT_HOME"],
+  agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  command: [],
+};
+const OPENCODE_PROVIDER_ENV = {
+  anthropic: ["ANTHROPIC_API_KEY"],
+  openai: ["OPENAI_API_KEY"],
+  google: ["GOOGLE_GENERATIVE_AI_API_KEY"],
+  openrouter: ["OPENROUTER_API_KEY"],
+};
+
+function agentEnv(opts, extra = {}) {
+  const provider = opts.harness === "opencode" && opts.model?.split("/")[0];
+  const providerEnv = Object.hasOwn(OPENCODE_PROVIDER_ENV, provider) ? OPENCODE_PROVIDER_ENV[provider] : [];
+  const names = new Set([...RUNTIME_ENV, ...HARNESS_ENV[opts.harness], ...providerEnv]);
+  const normalize = (name) => process.platform === "win32" ? name.toUpperCase() : name;
+  for (const name of (process.env.SECURITY_AUDIT_AGENT_ENV || "").split(/\s+/).filter(Boolean)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error("invalid name in SECURITY_AUDIT_AGENT_ENV");
+    names.add(normalize(name));
+  }
+  const inherited = Object.entries(process.env).filter(([name]) => names.has(normalize(name)));
+  return { ...Object.fromEntries(inherited), ...extra };
+}
+
 let opencodeMajorCache;
 /** The major version of the `opencode` on PATH, or null when it cannot be read. */
 function opencodeMajor() {
   if (opencodeMajorCache === undefined) {
-    const r = childProcess.spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 30000 });
+    const r = childProcess.spawnSync("opencode", ["--version"], { env: agentEnv({ harness: "opencode" }), encoding: "utf8", timeout: 30000 });
     const m = /(\d+)\.\d+\.\d+/.exec(`${r.stdout || ""} ${r.stderr || ""}`);
     opencodeMajorCache = r.status === 0 && m ? Number(m[1]) : null;
   }
@@ -177,7 +210,7 @@ function checkOpenCodeModel(opts) {
   const model = opts.model;
   const provider = model.split("/", 1)[0];
   const catalog = childProcess.spawnSync("opencode", ["models", provider], {
-    cwd, env: { ...process.env, ...opencodeEnv(opts) }, encoding: "utf8", timeout: 30000,
+    cwd, env: agentEnv(opts, opencodeEnv(opts)), encoding: "utf8", timeout: 30000,
   });
   if (catalog.status === 0 && catalog.stdout.split(/\r?\n/).some((line) => line.trim() === model)) return true;
   const reason = catalog.error ? catalog.error.message : catalog.status === 0 ? "model not listed" : `could not list models for provider ${provider} (exit ${catalog.status})`;
@@ -497,8 +530,12 @@ async function runAgent(opts, prompt, rawFile) {
     await prev;
   }
   let spec;
-  try { spec = harness.start(opts, prompt, work, replyFile); } catch (error) { releaseGate(); throw error; }
-  const { cmd, args, env } = spec;
+  let env;
+  try {
+    spec = harness.start(opts, prompt, work, replyFile);
+    env = agentEnv(opts, spec.env);
+  } catch (error) { releaseGate(); throw error; }
+  const { cmd, args } = spec;
   return new Promise((resolve) => {
     const out = fs.openSync(rawFile, "w");
     const err = fs.openSync(`${rawFile}.err`, "w");
@@ -512,7 +549,7 @@ async function runAgent(opts, prompt, rawFile) {
     };
     if (!gateOpen) gateTimer = setTimeout(openGate, 5000);
     const stdio = [spec.stdin === undefined ? "ignore" : "pipe", opts.harness === "agy" ? "pipe" : out, err];
-    const child = childProcess.spawn(cmd, args, { cwd: work, env: { ...process.env, ...(env || {}) }, stdio, detached: true });
+    const child = childProcess.spawn(cmd, args, { cwd: work, env, stdio, detached: true });
     let stdinError;
     if (child.stdin) {
       child.stdin.on("error", (error) => { stdinError = error.message; });
@@ -824,4 +861,4 @@ async function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 
-module.exports = { AGENT, EXIT, HARNESSES, READ_TOOLS, agentConfig, agyEffortArgs, agySettings, copilotMcpServers, firstErrorLine, forbidden, invalidReply, killTree, opencodeArgs, parseArgs, probeFindings, promptFor, runAgent, stepLine };
+module.exports = { AGENT, EXIT, HARNESSES, READ_TOOLS, agentConfig, agentEnv, agyEffortArgs, agySettings, copilotMcpServers, firstErrorLine, forbidden, invalidReply, killTree, opencodeArgs, parseArgs, probeFindings, promptFor, runAgent, stepLine };

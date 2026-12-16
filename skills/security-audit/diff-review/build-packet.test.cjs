@@ -878,6 +878,13 @@ test("a surface heading can be at level two, three, or four, and a deeper headin
   assert.deepEqual(surfaces.map((s) => [s.id, s.globs]), [["S1", ["a/**", "b/**"]], ["S2", ["d/**"]]]);
 });
 
+test("WORKTREE bounds file context and reports truncation", (t) => {
+  const repo = makeRepo(t, { "src/a.js": "old\n" });
+  write(repo, { "src/a.js": "// context\n".repeat(16000) });
+  const { meta } = buildIn(repo, "--head", "WORKTREE");
+  assert.ok(meta.warnings.includes("Context truncated for src/a.js at 160000 bytes"));
+});
+
 test("reviews uncommitted changes with --head WORKTREE", (t) => {
   const repo = makeRepo(t, { "src/a.js": "one\n", "src/b.js": "one\n" });
   assert.equal(buildIn(repo, "--head", "WORKTREE").packet, null);

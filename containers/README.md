@@ -18,7 +18,7 @@ docker build -f containers/Dockerfile -t security-audit --build-arg HARNESS_NPM=
 
 ```bash
 mkdir -p ~/audits
-containers/run.sh ~/src/target ~/audits/target -- opencode
+SECURITY_AUDIT_NETWORK=audit-egress containers/run.sh ~/src/target ~/audits/target -- opencode
 ```
 
 `run.sh <repo-path> <output-dir> [-- command]` mounts the repository read-only at `/audit/repo` and the output directory read-write at `/audit/out`. Without a command, it starts a shell. Ask the agent to audit `/audit/repo` and to write to `/audit/out`. The session starts in an empty `HOME`, outside the repository, so the repository's agent instructions and harness settings do not load. Each start copies the skill, read-only, into the skills directory of each harness in that `HOME`. Give a normal clone as the repository, not a git worktree: the `.git` file of a worktree points outside the mount.
@@ -42,7 +42,7 @@ Harness settings that are not secret (a model, a provider) go in through an envi
 
 ## Network
 
-The container uses the default bridge network: it can reach the internet, not only your model provider. Plain Docker cannot allow only some hosts. To restrict it, put an egress proxy or a firewall in front of it and pass that network with `SECURITY_AUDIT_NETWORK`. That part is your setup.
+The container defaults to `--network none`. For online use, provision a dedicated network such as `audit-egress` and enforce access only to the selected model provider with an egress proxy or firewall. Pass the network name with `SECURITY_AUDIT_NETWORK`. The launcher rejects standard unrestricted modes such as `bridge` and `host`. The operator is responsible for enforcing and verifying the named network's egress policy before using it.
 
 ## Target code (six-phase audit)
 

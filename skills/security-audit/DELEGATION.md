@@ -1,5 +1,7 @@
 # Delegation to subagents
 
+Child processes inherit a limited set of runtime variables and credentials for the selected harness or provider. To pass additional variables for a custom provider or launcher, set `SECURITY_AUDIT_AGENT_ENV` to a space-separated list of names. List only variables that the reviewer needs.
+
 Each workflow of this skill gives work to other agents: one reviewer for each unit, a checker, the agents of the cross-unit, dependency, and lifecycle passes, and the hunters, critics, and verifiers of the six-phase audit. Start them as subagents of your session when your harness lets you. When it does not, or when a script runs the audit, start each agent as a process of its own. This file says how.
 
 Do not do the work of the other agents yourself. An agent that read the hunt cannot be the independent verifier of it, and a driver that reviews a unit adds a review that no packet defined. When you can neither start a subagent nor run a command, stop and tell the user what is missing.

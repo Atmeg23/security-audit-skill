@@ -7,6 +7,31 @@ const test = require("node:test");
 const { AGENT, HARNESSES, agentConfig, agyEffortArgs, agySettings, forbidden, invalidReply, killTree, opencodeArgs, parseArgs, promptFor } = require("./run-agents.cjs");
 const replyOf = (f, run) => HARNESSES.opencode.reply(f, undefined, run);
 const gate = require("../diff-review/gate.cjs");
+const { agentEnv } = require("./run-agents.cjs");
+
+test("agent environments isolate credentials and allow explicitly named variables", (t) => {
+  const values = {
+    OPENAI_API_KEY: "test-openai",
+    ANTHROPIC_API_KEY: "test-anthropic",
+    UNRELATED_CI_TOKEN: "test-ci",
+    CUSTOM_PROVIDER_TOKEN: "test-custom",
+    SECURITY_AUDIT_AGENT_ENV: "CUSTOM_PROVIDER_TOKEN",
+  };
+  for (const [name, value] of Object.entries(values)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const env = agentEnv({ harness: "opencode", model: "openai/example" }, { HARNESS_SETTING: "enabled" });
+  assert.equal(env.OPENAI_API_KEY, values.OPENAI_API_KEY);
+  assert.equal(env.CUSTOM_PROVIDER_TOKEN, values.CUSTOM_PROVIDER_TOKEN);
+  assert.equal(env.HARNESS_SETTING, "enabled");
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.UNRELATED_CI_TOKEN, undefined);
+});
 
 const base = ["--harness", "opencode", "--packets", "/p", "--replies", "/r", "--repo", "/repo", "--marker", "=== REVIEW DATA ===", "--model", "m/x"];
 
@@ -485,7 +510,7 @@ function probeSelfTest(t) {
       : harness === "copilot" ? ["--harness", "copilot", "--launcher", `node ${path.relative(path.join(replies, ".work"), agent)}`, "--model", "m/x"]
       : ["--harness", "command", "--command", `${process.execPath} ${agent} {prompt_file}`];
     const r = spawnSync(process.execPath, [path.join(__dirname, "run-agents.cjs"), ...how, "--self-test", "--yes", "--replies", replies, "--repo", dir],
-      { encoding: "utf8", env: { ...process.env, COPILOT_HOME: dir, FAKE_MODE: mode, ...env } });
+      { encoding: "utf8", env: { ...process.env, SECURITY_AUDIT_AGENT_ENV: "FAKE_MODE FAKE_RECORD FAKE_TOOL", COPILOT_HOME: dir, FAKE_MODE: mode, ...env } });
     return { ...r, replies };
   };
 }
@@ -642,7 +667,7 @@ test("--self-test probes, opencode and Claude Code: the canary token in a tool r
     n += 1;
     const how = harness === "claude" ? ["--harness", "claude", "--launcher", `${process.execPath} ${agent}`] : ["--harness", "opencode"];
     return spawnSync(process.execPath, [path.join(__dirname, "run-agents.cjs"), ...how, "--model", "m/x", "--self-test", "--yes", "--replies", path.join(dir, `r${n}`), "--repo", dir],
-      { cwd: dir, encoding: "utf8", env: { ...process.env, FAKE_MODE: mode, PATH: `${dir}${path.delimiter}${process.env.PATH}` } });
+      { cwd: dir, encoding: "utf8", env: { ...process.env, SECURITY_AUDIT_AGENT_ENV: "FAKE_MODE", FAKE_MODE: mode, PATH: `${dir}${path.delimiter}${process.env.PATH}` } });
   };
   for (const harness of ["opencode", "claude"]) {
     const ok = run(harness, "none");
@@ -806,7 +831,7 @@ function agySelfTest(t) {
   return (mode) => {
     n += 1;
     return spawnSync(process.execPath, [path.join(__dirname, "run-agents.cjs"), "--harness", "agy", "--launcher", `${process.execPath} ${agent}`,
-      "--self-test", "--yes", "--replies", path.join(dir, `r${n}`), "--repo", dir, "--model", "gemini-4-hydrogen-low"], { encoding: "utf8", env: { ...process.env, FAKE_MODE: mode } });
+      "--self-test", "--yes", "--replies", path.join(dir, `r${n}`), "--repo", dir, "--model", "gemini-4-hydrogen-low"], { encoding: "utf8", env: { ...process.env, SECURITY_AUDIT_AGENT_ENV: "FAKE_MODE", FAKE_MODE: mode } });
   };
 }
 
@@ -858,7 +883,7 @@ test("agy: a process that the agent leaves with the standard output open does no
   const started = Date.now();
   const r = spawnSync(process.execPath, [path.join(__dirname, "run-agents.cjs"), "--harness", "agy", "--launcher", `${process.execPath} ${agent}`,
     "--packets", packets, "--replies", path.join(dir, "r"), "--repo", dir, "--marker", "=== REVIEW DATA ===", "--model", "gemini-4-hydrogen-low", "--yes"],
-  { encoding: "utf8", env: { ...process.env, FAKE_MODE: "linger", FAKE_PID: pidFile }, timeout: 25000 });
+  { encoding: "utf8", env: { ...process.env, SECURITY_AUDIT_AGENT_ENV: "FAKE_MODE FAKE_PID", FAKE_MODE: "linger", FAKE_PID: pidFile }, timeout: 25000 });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(Date.now() - started < 15000, `the run waited ${Date.now() - started} ms for the open standard output`);
   assert.equal(fs.readFileSync(path.join(dir, "r", "u001.txt"), "utf8"), '{"findings": []}');
